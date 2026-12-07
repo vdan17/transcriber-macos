@@ -1,0 +1,9 @@
+# SwiftPM build output
+.build/
+.swiftpm/
+# Built app and release archives (rebuild with scripts/build_app.sh)
+dist/
+# macOS
+.DS_Store
+# Secrets — never commit
+*.env
