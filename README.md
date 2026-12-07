@@ -34,7 +34,7 @@ Requires macOS 14 or later on an Apple Silicon Mac (M1 or newer).
    ```
    xattr -dr com.apple.quarantine /Applications/Cheapukvitsa.app
    ```
-3. On the first transcription macOS asks for your Keychain password. Choose **Always Allow**.
+3. After an update, macOS may ask for your password so the new version can read the API keys saved by the previous one. Choose **Always Allow**. The app only reads its own keys.
 
 To update, replace the app in Applications. Settings and keys are kept.
 
@@ -60,7 +60,7 @@ Paste the key in the app: Settings (⌘,) → the service's tab.
 
 1. Choose the service and the recording language.
 2. Turn on timestamps and speaker labels if you need them.
-3. Drag files into the window or press ⌘O. Any audio or video format macOS can open will do.
+3. Drag files into the window or press ⌘O. Audio: mp3, m4a, aac, wav, aiff, flac, ogg/opus (voice messages). Video: mp4, mov, m4v, mpg, ts. Not supported: mkv, webm, avi, wmv, wma, flv. Convert them to one of the supported formats first.
 4. The transcript is saved as a `.txt` file next to the original. Copies of all transcripts are in File → Open Transcripts Folder.
 
 <table>

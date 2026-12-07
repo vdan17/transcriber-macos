@@ -44,10 +44,39 @@ struct Job: Identifiable, Equatable {
 enum MediaFilter {
     /// Extensions macOS may not map to audio/video types by itself.
     private static let extraExtensions: Set<String> = [
-        "mkv", "webm", "ogg", "oga", "opus", "flac", "wma", "wmv", "amr", "aac", "ac3",
-        "m4a", "m4b", "mp3", "wav", "aif", "aiff", "caf", "mp4", "m4v", "mov", "avi",
-        "3gp", "mts", "m2ts", "ts", "mpg", "mpeg", "flv"
+        "ogg", "oga", "opus", "flac", "amr", "aac", "ac3",
+        "m4a", "m4b", "mp3", "wav", "aif", "aiff", "caf", "mp4", "m4v", "mov",
+        "3gp", "mts", "m2ts", "ts", "mpg", "mpeg"
     ]
+
+    /// Containers that macOS cannot open at all, so there is no point in queueing them.
+    private static let unopenableExtensions: Set<String> = ["mkv", "webm", "avi", "wmv", "wma", "flv"]
+
+    /// True for files that will certainly fail in audio preparation: containers macOS cannot open,
+    /// and Ogg files that hold Vorbis (checked from the first page header, 64 bytes).
+    static func isUnopenable(_ url: URL) -> Bool {
+        let ext = url.pathExtension.lowercased()
+        if unopenableExtensions.contains(ext) { return true }
+        guard ["ogg", "oga", "opus"].contains(ext),
+              let handle = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? handle.close() }
+        guard let head = try? handle.read(upToCount: 64), head.count >= 35 else { return false }
+        let bytes = [UInt8](head)
+        // "OggS" page, first packet starts after the one-byte segment table: 0x01 "vorbis".
+        return Array(bytes[0..<4]) == Array("OggS".utf8) && Array(bytes[28..<35]) == [0x01] + Array("vorbis".utf8)
+    }
+
+    /// One notice text for all rejected files, in the interface language.
+    static func unopenableNotice(_ names: [String]) -> String {
+        let formats = SupportedFormats.list
+        if names.count == 1 {
+            return loc("“\(names[0])” can't be opened: this format isn't supported. Convert it to one of the supported formats: \(formats).",
+                       "«\(names[0])» не открыть: этот формат не поддерживается. Переведите его в один из поддерживаемых форматов: \(formats).")
+        }
+        let list = names.joined(separator: ", ")
+        return loc("These files can't be opened: \(list). Their format isn't supported. Convert them to one of the supported formats: \(formats).",
+                   "Эти файлы не открыть: \(list). Их формат не поддерживается. Переведите их в один из поддерживаемых форматов: \(formats).")
+    }
 
     static func isMedia(_ url: URL) -> Bool {
         var isDir: ObjCBool = false
@@ -65,7 +94,7 @@ enum MediaFilter {
     /// Types offered in the "Choose files" panel.
     static var allowedTypes: [UTType] {
         var types: [UTType] = [.audiovisualContent, .audio, .movie]
-        for ext in ["mkv", "webm", "ogg", "opus", "flac", "wma", "amr"] {
+        for ext in ["ogg", "oga", "opus", "flac", "amr"] {
             if let t = UTType(filenameExtension: ext), !types.contains(t) { types.append(t) }
         }
         return types

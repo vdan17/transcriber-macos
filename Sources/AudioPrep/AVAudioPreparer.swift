@@ -20,18 +20,29 @@ public final class AVAudioPreparer: AudioPreparing {
         }
         try createDirectory(workDir)
 
-        let source = try await Self.openAudio(at: input, unreadableIsUnsupported: true)
         let outputURL = workDir.appendingPathComponent("prepared.m4a")
+        let pcm: PCMSource
+        let expectedDuration: TimeInterval
+        if OggOpusReader.looksLikeOgg(input) {
+            // AVFoundation cannot open Ogg; Opus voice messages are decoded by our own reader.
+            let reader = try OggOpusReader(url: input)
+            pcm = reader
+            expectedDuration = reader.duration
+        } else {
+            let source = try await Self.openAudio(at: input, unreadableIsUnsupported: true)
+            pcm = AssetPCMSource(asset: source.asset, track: source.track, range: nil)
+            expectedDuration = source.duration
+        }
         progress(0)
 
-        let job = AudioTranscodeJob(asset: source.asset, track: source.track, range: nil,
-                                    outputURL: outputURL, collectEnergy: true, energyStep: Self.energyStep,
-                                    progressDuration: source.duration, progress: progress)
+        let job = AudioTranscodeJob(source: pcm, outputURL: outputURL, collectEnergy: true,
+                                    energyStep: Self.energyStep, progressDuration: expectedDuration,
+                                    progress: progress)
         let energy = try await job.run()
 
         // Report the real length of what we wrote, not what we expected.
         let written = try? await AVURLAsset(url: outputURL).load(.duration).seconds
-        let duration = (written?.isFinite == true ? written : nil) ?? source.duration
+        let duration = (written?.isFinite == true ? written : nil) ?? expectedDuration
         return PreparedAudio(url: outputURL, duration: duration, energy: energy, energyStep: Self.energyStep)
     }
 
@@ -103,7 +114,7 @@ public final class AVAudioPreparer: AudioPreparing {
         let source = try await openAudio(at: url, unreadableIsUnsupported: false)
         let range = CMTimeRange(start: CMTime(seconds: start, preferredTimescale: 16_000),
                                 duration: CMTime(seconds: duration, preferredTimescale: 16_000))
-        let job = AudioTranscodeJob(asset: source.asset, track: source.track, range: range,
+        let job = AudioTranscodeJob(source: AssetPCMSource(asset: source.asset, track: source.track, range: range),
                                     outputURL: output, collectEnergy: false, energyStep: energyStep,
                                     progressDuration: duration, progress: nil)
         _ = try await job.run()

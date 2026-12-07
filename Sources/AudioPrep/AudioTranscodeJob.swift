@@ -1,16 +1,15 @@
 import AVFoundation
 import Core
 
-/// One read -> (optional loudness analysis) -> AAC write pass over an audio track.
+/// One read -> (optional loudness analysis) -> AAC write pass over a `PCMSource`
+/// (an audio track read through AVAssetReader, or the Ogg Opus decoder).
 ///
 /// The pass runs on its own serial queue (not the cooperative thread pool) and is driven by
 /// `requestMediaDataWhenReady`, so the writer's back-pressure paces the reader without spinning.
 /// AVFoundation objects stay on that queue; the only things touched from other threads are the
 /// lock-protected flags below.
 final class AudioTranscodeJob: @unchecked Sendable {
-    private let asset: AVAsset
-    private let track: AVAssetTrack
-    private let range: CMTimeRange?
+    private let source: PCMSource
     private let outputURL: URL
     private let progressDuration: TimeInterval
     private let progress: (@Sendable (Double) -> Void)?
@@ -23,7 +22,6 @@ final class AudioTranscodeJob: @unchecked Sendable {
     private var continuation: CheckedContinuation<[Float], Error>?
 
     // Touched only on `queue`.
-    private var reader: AVAssetReader?
     private var writer: AVAssetWriter?
     private var meter: EnergyMeter?
     private var scratch = [Float]()
@@ -31,15 +29,13 @@ final class AudioTranscodeJob: @unchecked Sendable {
     private var startSeconds: TimeInterval = 0
 
     /// - Parameters:
-    ///   - range: part of the track to convert, or nil for all of it.
+    ///   - source: mono 16 kHz Float32 PCM to encode.
     ///   - collectEnergy: also compute the RMS envelope (one value per `energyStep`).
     ///   - progressDuration: seconds that correspond to progress 1.0.
-    init(asset: AVAsset, track: AVAssetTrack, range: CMTimeRange?, outputURL: URL,
+    init(source: PCMSource, outputURL: URL,
          collectEnergy: Bool, energyStep: TimeInterval,
          progressDuration: TimeInterval, progress: (@Sendable (Double) -> Void)?) {
-        self.asset = asset
-        self.track = track
-        self.range = range
+        self.source = source
         self.outputURL = outputURL
         self.progressDuration = progressDuration
         self.progress = progress
@@ -64,6 +60,7 @@ final class AudioTranscodeJob: @unchecked Sendable {
                 lock.lock()
                 cancelRequested = true
                 lock.unlock()
+                source.cancel()
             }
         } catch {
             try? FileManager.default.removeItem(at: outputURL)
@@ -81,33 +78,23 @@ final class AudioTranscodeJob: @unchecked Sendable {
     private func start() {
         if isCancelRequested { return finish(.failure(TranscriberError.cancelled)) }
         do {
-            let reader = try AVAssetReader(asset: asset)
-            if let range { reader.timeRange = range }
-            let output = AVAssetReaderTrackOutput(track: track, outputSettings: AACSettings.readerSettings)
-            output.alwaysCopiesSampleData = false   // we hand buffers straight to the writer
-            guard reader.canAdd(output) else { throw fail(loc("could not set up audio reading", "не удалось настроить чтение звука")) }
-            reader.add(output)
-
             let writer = try AVAssetWriter(outputURL: outputURL, fileType: .m4a)
             let input = AVAssetWriterInput(mediaType: .audio, outputSettings: AACSettings.writerSettings)
             input.expectsMediaDataInRealTime = false
             guard writer.canAdd(input) else { throw fail(loc("the encoder rejected the AAC settings", "кодер не принял параметры AAC")) }
             writer.add(input)
-            self.reader = reader
             self.writer = writer
 
-            guard reader.startReading() else {
-                throw fail(reader.error?.localizedDescription ?? loc("could not start reading", "не удалось начать чтение"))
-            }
+            try source.start()
             guard writer.startWriting() else {
                 throw fail(writer.error?.localizedDescription ?? loc("could not start writing", "не удалось начать запись"))
             }
-            let sessionStart = range?.start ?? .zero
+            let sessionStart = source.startTime
             startSeconds = sessionStart.seconds
             writer.startSession(atSourceTime: sessionStart)
 
             input.requestMediaDataWhenReady(on: queue) { [self] in
-                pump(output: output, input: input)
+                pump(input: input)
             }
         } catch {
             finish(.failure(error))
@@ -116,18 +103,15 @@ final class AudioTranscodeJob: @unchecked Sendable {
 
     private func fail(_ detail: String) -> TranscriberError { .audioProcessingFailed(detail) }
 
-    private func pump(output: AVAssetReaderTrackOutput, input: AVAssetWriterInput) {
-        guard let reader, let writer else { return }
+    private func pump(input: AVAssetWriterInput) {
+        guard let writer else { return }
         while input.isReadyForMoreMediaData {
             if isFinished { return }
             if isCancelRequested { return finish(.failure(TranscriberError.cancelled)) }
 
-            guard let buffer = output.copyNextSampleBuffer() else {
-                // End of data, or the reader broke.
-                if reader.status == .failed {
-                    return finish(.failure(fail(reader.error?.localizedDescription ?? loc("read error", "ошибка чтения"))))
-                }
-                if reader.status == .cancelled { return finish(.failure(TranscriberError.cancelled)) }
+            guard let buffer = source.nextBuffer() else {
+                // End of data, or the source broke.
+                if let failure = source.failure { return finish(.failure(failure)) }
                 input.markAsFinished()
                 writer.finishWriting { [self] in
                     self.queue.async {
@@ -202,7 +186,7 @@ final class AudioTranscodeJob: @unchecked Sendable {
         lock.unlock()
 
         if case .failure = result {
-            reader?.cancelReading()
+            source.cancel()
             if writer?.status == .writing { writer?.cancelWriting() }
         }
         c?.resume(with: result)

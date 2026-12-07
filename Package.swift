@@ -19,6 +19,8 @@ let package = Package(
         .executableTarget(name: "Transcriber", dependencies: ["Core", "AudioPrep", "Providers", "AppUI"]),
         .executableTarget(name: "transcribe-cli", dependencies: ["Core", "AudioPrep", "Providers"]),
         .testTarget(name: "ProvidersTests", dependencies: ["Providers", "Core"]),
+        .testTarget(name: "AudioPrepTests", dependencies: ["AudioPrep", "Core"]),
+        .testTarget(name: "AppUITests", dependencies: ["AppUI", "Core"]),
     ],
     swiftLanguageVersions: [.v5]
 )

@@ -46,17 +46,22 @@ final class JobQueue: ObservableObject {
 
     func add(_ urls: [URL], options: TranscriptionOptions = AppSettings.currentOptions()) {
         var rejected: [String] = []
+        var unopenable: [String] = []
         for url in urls where url.isFileURL {
+            if MediaFilter.isUnopenable(url) { unopenable.append(url.lastPathComponent); continue }
             guard MediaFilter.isMedia(url) else { rejected.append(url.lastPathComponent); continue }
             if jobs.contains(where: { $0.input == url && $0.status.isActive }) { continue }
             jobs.append(Job(input: url, options: options))
         }
+        var notices: [String] = []
+        if !unopenable.isEmpty { notices.append(MediaFilter.unopenableNotice(unopenable)) }
         if rejected.count == 1 {
-            showNotice(loc("“\(rejected[0])” is not audio or video and was skipped.", "«\(rejected[0])» — не аудио и не видео, пропустил."))
+            notices.append(loc("“\(rejected[0])” is not audio or video and was skipped.", "«\(rejected[0])» — не аудио и не видео, пропустил."))
         } else if rejected.count > 1 {
             let names = rejected.joined(separator: ", ")
-            showNotice(loc("Skipped files that are not audio or video: \(names).", "Пропустил файлы, которые не аудио и не видео: \(names)."))
+            notices.append(loc("Skipped files that are not audio or video: \(names).", "Пропустил файлы, которые не аудио и не видео: \(names)."))
         }
+        if !notices.isEmpty { showNotice(notices.joined(separator: " ")) }
         startNextIfIdle()
     }
 

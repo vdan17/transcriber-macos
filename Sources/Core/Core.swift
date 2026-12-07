@@ -282,6 +282,11 @@ public struct AccountBalance: Sendable, Codable, Equatable {
 
 // MARK: - Errors (user-facing messages follow the interface language)
 
+/// Formats named in "can't open this file" messages. Keep in sync with what AudioPrep really decodes.
+public enum SupportedFormats {
+    public static let list = "mp3, m4a, wav, flac, ogg/opus, mp4, mov"
+}
+
 public enum TranscriberError: LocalizedError, Sendable, Equatable {
     case unsupportedFormat(String)        // file extension or detail
     case noAudioTrack
@@ -296,8 +301,8 @@ public enum TranscriberError: LocalizedError, Sendable, Equatable {
     public var errorDescription: String? {
         switch self {
         case .unsupportedFormat(let ext):
-            return loc("This file format is not supported (\(ext)). mp4, mov, m4a, mp3, wav and other standard formats work.",
-                       "Этот формат файла не поддерживается (\(ext)). Подойдут mp4, mov, m4a, mp3, wav и другие стандартные форматы.")
+            return loc("This file format is not supported (\(ext)). Convert it to one of the supported formats: \(SupportedFormats.list).",
+                       "Этот формат файла не поддерживается (\(ext)). Переведите его в один из поддерживаемых форматов: \(SupportedFormats.list).")
         case .noAudioTrack:
             return loc("The file has no audio track.", "В файле нет звуковой дорожки.")
         case .audioProcessingFailed(let detail):

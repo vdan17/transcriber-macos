@@ -7,7 +7,7 @@ Cheapukvitsa (Russian name «Чипуквица») is a native macOS app that tu
 ## Features at a glance
 
 - Drag and drop queue: several files at once, processed one after another, with per-job progress, cancellation and notifications.
-- Local audio preparation with AVFoundation: any audio or video file macOS can read is converted to mono 16 kHz AAC (about 14 MB per hour of audio). No ffmpeg.
+- Local audio preparation: audio and video files macOS can read, plus Opus voice messages in Ogg (`.ogg`, `.oga`, `.opus`), are converted to mono 16 kHz AAC (about 14 MB per hour of audio). No ffmpeg and no bundled libraries. The original file is never uploaded.
 - Three providers: Deepgram (nova-3), AssemblyAI and Groq (Whisper large-v3 and large-v3-turbo). Optional timestamps, speaker labels (Deepgram, AssemblyAI) and a list of frequent words and names passed to the service as hints.
 - Groq empty-segment repair pass: Groq sometimes returns long segments with empty text although speech is present. The affected stretches are cut out, re-sent and merged back into the transcript. Whisper hallucinations on silence are filtered out.
 - Progress estimation learned from history: the progress bar and the "time left" text use per-stage timings measured on previous jobs of the same provider.
@@ -22,11 +22,24 @@ The project is a Swift package with one library target per concern. `Core` holds
 | Module | Responsibility | Depends on |
 |---|---|---|
 | `Core` | Shared types and protocols: options, `PreparedAudio`, `Transcript`, `TranscriptionProvider`, `AudioPreparing`, errors, interface language (`AppLanguage`, `loc`) | none |
-| `AudioPrep` | `AVAudioPreparer`: any file to mono 16 kHz AAC 32 kbit/s `.m4a` plus a loudness envelope; splits long recordings at pauses | Core |
+| `AudioPrep` | `AVAudioPreparer`: any supported file to mono 16 kHz AAC 32 kbit/s `.m4a` plus a loudness envelope; splits long recordings at pauses; reads Ogg Opus itself | Core |
 | `Providers` | `DeepgramProvider`, `AssemblyAIProvider`, `GroqProvider`, transcript cleanup, paragraph splitting, `TranscriptFormatter` | Core |
 | `AppUI` | SwiftUI window, job queue, settings, Keychain, statistics, notifications. Exports `RootScenes` and `AppUIDelegate` | Core |
 | `Transcriber` | The app executable: `@main` and wiring of the concrete implementations | all |
 | `transcribe-cli` | Command-line harness that runs the pipeline without the UI | Core, AudioPrep, Providers |
+
+### Audio preparation
+
+`AudioTranscodeJob` pulls mono 16 kHz Float32 PCM from a `PCMSource`, measures the loudness envelope and encodes AAC with `AVAssetWriter`. There are two sources:
+
+- `AssetPCMSource`: an audio track read through `AVAssetReader`; AVFoundation does the downmix and resampling. Used for everything macOS can open.
+- `OggOpusReader`: used when the file starts with `OggS` (whatever its extension), because AVFoundation cannot open Ogg. `OggDemuxer` parses Ogg pages and rebuilds packets from the lacing values (first logical stream only). `OpusHead` gives the channel count, pre-skip and gain; only channel mapping family 0 (mono or stereo) is accepted. Packets are decoded to 48 kHz Float32 by Apple's own Opus decoder (`AVAudioConverter` with `kAudioFormatOpus`, one packet description per packet; the sample count of each packet is taken from its TOC byte, RFC 6716 §3.1). The pre-skip is dropped and the end is trimmed to the final page's granule position, so the length is exact. Apple's decoder swallows the first 120 samples on its own; the reader measures that on the first batch and subtracts it from the pre-skip. Channels are averaged to mono and resampled 48 to 16 kHz with a linear-phase FIR (`OpusResampler`).
+
+Splitting and cutting clips (`split`, `extract`) work on the prepared `.m4a`, so they behave the same for every input. Ogg Vorbis (and other codecs in Ogg) cannot be decoded by Apple frameworks and fail with `unsupportedFormat`.
+
+### Formats that are rejected up front
+
+mkv, webm, avi, wmv, wma and flv cannot be opened by AVFoundation, and neither can Ogg Vorbis. `JobQueue.add` does not queue such files: `MediaFilter.isUnopenable` checks the extension (and, for `.ogg`/`.oga`/`.opus`, the first 64 bytes for a Vorbis header), and one combined notice lists the files and the supported formats (`SupportedFormats.list` in Core, shared with the `unsupportedFormat` error text). The "Choose files" panel still shows them (the system types for movies include them), but they are rejected the same way.
 
 ### Job flow
 
@@ -69,7 +82,7 @@ For development you can also use `swift build` and `swift run Transcriber`; syst
 swift test
 ```
 
-The tests cover the providers (against a stubbed URL protocol), transcript cleanup, paragraph splitting and the Groq repair planner. They need no network access or API keys.
+The tests cover the providers (against a stubbed URL protocol), transcript cleanup, paragraph splitting, the Groq repair planner, the Ogg/Opus parsing (built from tiny synthetic byte fixtures) and the file filter. They need no network access or API keys.
 
 ## Command-line tool
 
